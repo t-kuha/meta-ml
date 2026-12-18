@@ -57,3 +57,9 @@ __Available options:__ neon (enabled by default), unit-tests, tests, ref (enable
 When you want to customize build options, you should override `PACKAGECONFIG` using a `.bbappend` file.
 
 __Available options:__ example, tests, verbose, training (enabled by default), concurrentexec, experimental, jitprof (enabled by default), devmode.
+
+## Note
+
+The armnn and arm-compute-library recipes are reused from meta-arago-extras.
+
+The original recipes are licensed under the MIT license.
