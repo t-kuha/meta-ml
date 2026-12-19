@@ -1,0 +1,22 @@
+# Run llama-server --help for the list of usable environment variables
+# to be set in this file
+
+# Set model
+LLAMA_ARG_MODEL=/usr/share/gguf/qwen3.5-4b-ud-q4-k-xl/Qwen3.5-4B-UD-Q4_K_XL.gguf
+
+# Listen on all network interfaces
+LLAMA_ARG_HOST=0.0.0.0
+LLAMA_ARG_PORT=8080
+
+# Limit the context size of each session
+LLAMA_ARG_CTX_SIZE=10240
+
+# Use CPU
+LLAMA_ARG_DEVICE=none
+
+# Additionally, deployment defaults can also be overridden here
+#SERVER_HOME=/var/lib/llama-server
+#SERVER_CACHE=/var/cache/llama-server
+#SERVER_NAME="llama.cpp server"
+#SERVER_USER=llama-server
+#SERVER_GROUP=llama-server
