@@ -1,0 +1,64 @@
+From c3d3952ee0c6af885fa465b62058e97d59c4fbba Mon Sep 17 00:00:00 2001
+From: gregordinary <33880035+gregordinary@users.noreply.github.com>
+Date: Fri, 31 Jul 2026 08:00:00 +0000
+Subject: [PATCH] rocket: reset the NPU before detaching its IOMMU domain
+
+Quiesce the engine before detaching its IOMMU group. Use the
+Linux 6.18 rocket_iommu_domain_put() helper when dropping the
+reference retained by patch 083.
+
+Based on: Rocket patch series, 088-rocket-drv-reset-before-iommu-detach.patch
+Upstream-Status: Pending
+Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
+---
+ drivers/accel/rocket/rocket_job.c | 32 +++++++++++++++++++------------
+ 1 file changed, 20 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
+index a1a275977748..0fb7d96c696f 100644
+--- a/drivers/accel/rocket/rocket_job.c
++++ b/drivers/accel/rocket/rocket_job.c
+@@ -431,23 +431,31 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+ 		if (core->in_flight_job)
+ 			pm_runtime_put_noidle(core->dev);
+ 
+-		/*
+-		 * The reset wipes the IOMMU page-table base, so drop the
+-		 * attached domain to force the next job to re-attach and
+-		 * reprogram it.
+-		 */
+-		if (core->attached_domain) {
+-			iommu_detach_group(core->attached_domain->domain, core->iommu_group);
+-			rocket_iommu_domain_put(core->attached_domain);
+-			core->attached_domain = NULL;
+-		}
+-
+ 		core->in_flight_job = NULL;
+ 	}
+ 
+-	/* Proceed with reset now. */
++	/*
++	 * Reset the NPU before touching its IOMMU. A reset is entered because
++	 * the core is wedged -- typically mid-DMA -- and detaching the group
++	 * while it still is makes the rk_iommu stall handshake time out, which
++	 * is both a dev_err per bank and, when the force-reset behind the
++	 * default domain fails too, a WARN in the IOMMU core reachable by any
++	 * client of /dev/accel.
++	 */
+ 	rocket_core_reset(core);
+ 
++	/*
++	 * The reset wiped the IOMMU page-table base, so drop the attached
++	 * domain to force the next job to re-attach and reprogram it. Safe
++	 * outside job_lock: attached_domain is written only from the
++	 * drm_sched run/reset path, which drm_sched_stop() above has fenced.
++	 */
++	if (core->attached_domain) {
++		iommu_detach_group(core->attached_domain->domain, core->iommu_group);
++		rocket_iommu_domain_put(core->attached_domain);
++		core->attached_domain = NULL;
++	}
++
+ 	/* NPU has been reset, we can clear the reset pending bit. */
+ 	atomic_set(&core->reset.pending, 0);
+ 

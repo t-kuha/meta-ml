@@ -1,0 +1,160 @@
+From 1b8fb685704b35085098185a271bd23d33839da5 Mon Sep 17 00:00:00 2001
+From: gregordinary <33880035+gregordinary@users.noreply.github.com>
+Date: Tue, 14 Jul 2026 12:00:00 +0000
+Subject: [PATCH] rocket: make the submit ioctl's uAPI structs extensible
+
+Accept extensible submission descriptors while preserving the v1
+layout. Return submission errors to the caller instead of discarding
+them in the ioctl handler.
+
+Based on: Rocket patch series, 085-rocket-drv-uapi-extensible-structs.patch
+Upstream-Status: Pending
+Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
+---
+ drivers/accel/rocket/rocket_drv.c | 12 +++++-
+ drivers/accel/rocket/rocket_job.c | 67 ++++++++++++++++++++++++-------
+ 2 files changed, 63 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/accel/rocket/rocket_drv.c b/drivers/accel/rocket/rocket_drv.c
+index 6fc6cced54f6..02c6c45742a8 100644
+--- a/drivers/accel/rocket/rocket_drv.c
++++ b/drivers/accel/rocket/rocket_drv.c
+@@ -176,10 +176,18 @@ static const struct drm_ioctl_desc rocket_drm_driver_ioctls[] = {
+ DEFINE_DRM_ACCEL_FOPS(rocket_accel_driver_fops);
+ 
+ /*
+- * Rocket driver version:
+- * - 1.0 - initial interface
++ * Rocket driver version. Stock leaves .major/.minor unset, so a driver that has
++ * not been told to advertise anything reports 0.0.0; userspace reads this to
++ * decide what the kernel guarantees.
++ *
++ * - 1.0 - initial interface, with EXTENSIBLE submit descriptors: drm_rocket_job
++ *         and drm_rocket_task may be extended, the kernel accepts any size from
++ *         the v1 layout upward, and a trailing field this kernel does not know
++ *         is refused with -E2BIG rather than silently ignored.
+  */
+ static const struct drm_driver rocket_drm_driver = {
++	.major			= 1,
++	.minor			= 0,
+ 	.driver_features	= DRIVER_COMPUTE_ACCEL | DRIVER_GEM,
+ 	.open			= rocket_open,
+ 	.postclose		= rocket_postclose,
+diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
+index 549f0badbe43..a1a275977748 100644
+--- a/drivers/accel/rocket/rocket_job.c
++++ b/drivers/accel/rocket/rocket_job.c
+@@ -13,6 +13,8 @@
+ #include <linux/kref.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/stddef.h>
++#include <linux/uaccess.h>
+ 
+ #include "rocket_core.h"
+ #include "rocket_device.h"
+@@ -22,6 +24,30 @@
+ 
+ #define JOB_TIMEOUT_MS 500
+ 
++/*
++ * The submit ioctl's descriptors (drm_rocket_job, drm_rocket_task) are
++ * EXTENSIBLE: userspace declares the size of the struct it was built against
++ * (@job_struct_size / @task_struct_size) and the kernel accepts any size from
++ * the original ("v1") layout upward. That is the whole point of those size
++ * fields, and it only works if the kernel asks for the v1 MINIMUM rather than
++ * its own current sizeof:
++ *
++ *   - A kernel whose struct has grown must still accept an older, shorter
++ *     userspace. Comparing against sizeof() rejects it with -EINVAL, so the
++ *     moment a field is appended every pre-existing binary stops working.
++ *   - A userspace newer than the kernel must not have its extra fields
++ *     silently dropped: a flag the kernel never read would run a job with
++ *     semantics nobody asked for.
++ *
++ * copy_struct_from_user() is the kernel's standard answer to both: it copies
++ * min(usize, ksize), zero-fills the fields the caller did not supply, and
++ * returns -E2BIG if userspace set anything in a trailing field this kernel does
++ * not know about. Growing either struct therefore needs no change here -- add
++ * the field, keep the v1 offsetofend() guard, and both directions keep working.
++ */
++#define ROCKET_JOB_V1_SIZE   offsetofend(struct drm_rocket_job, out_bo_handle_count)
++#define ROCKET_TASK_V1_SIZE  offsetofend(struct drm_rocket_task, regcmd_count)
++
+ static struct rocket_job *
+ to_rocket_job(struct drm_sched_job *sched_job)
+ {
+@@ -65,7 +91,7 @@ rocket_copy_tasks(struct drm_device *dev,
+ {
+ 	int ret = 0;
+ 
+-	if (job->task_struct_size < sizeof(struct drm_rocket_task))
++	if (job->task_struct_size < ROCKET_TASK_V1_SIZE)
+ 		return -EINVAL;
+ 
+ 	rjob->task_count = job->task_count;
+@@ -82,11 +108,12 @@ rocket_copy_tasks(struct drm_device *dev,
+ 	for (int i = 0; i < rjob->task_count; i++) {
+ 		struct drm_rocket_task task = {0};
+ 
+-		if (copy_from_user(&task,
+-				   u64_to_user_ptr(job->tasks) + i * job->task_struct_size,
+-				   sizeof(task))) {
+-			drm_dbg(dev, "Failed to copy incoming tasks\n");
+-			ret = -EFAULT;
++		ret = copy_struct_from_user(&task, sizeof(task),
++					    u64_to_user_ptr(job->tasks) +
++						    i * job->task_struct_size,
++					    job->task_struct_size);
++		if (ret) {
++			drm_dbg(dev, "Failed to copy incoming tasks (%d)\n", ret);
+ 			goto fail;
+ 		}
+ 
+@@ -648,7 +675,7 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+ 	if (args->job_count == 0)
+ 		return 0;
+ 
+-	if (args->job_struct_size < sizeof(struct drm_rocket_job)) {
++	if (args->job_struct_size < ROCKET_JOB_V1_SIZE) {
+ 		drm_dbg(dev, "job_struct_size field in drm_rocket_submit struct is too small.\n");
+ 		return -EINVAL;
+ 	}
+@@ -665,18 +692,30 @@ int rocket_ioctl_submit(struct drm_device *dev, void *data, struct drm_file *fil
+ 	}
+ 
+ 	for (i = 0; i < args->job_count; i++) {
+-		if (copy_from_user(&jobs[i],
+-				   u64_to_user_ptr(args->jobs) + i * args->job_struct_size,
+-				   sizeof(*jobs))) {
+-			ret = -EFAULT;
+-			drm_dbg(dev, "Failed to copy incoming job array\n");
++		ret = copy_struct_from_user(&jobs[i], sizeof(*jobs),
++					    u64_to_user_ptr(args->jobs) +
++						    i * args->job_struct_size,
++					    args->job_struct_size);
++		if (ret) {
++			drm_dbg(dev, "Failed to copy incoming job array (%d)\n", ret);
+ 			goto exit;
+ 		}
+ 	}
+ 
+ 
+-	for (i = 0; i < args->job_count; i++)
+-		rocket_ioctl_submit_job(dev, file, &jobs[i]);
++	/*
++	 * Report a rejected job. The return was previously discarded, so SUBMIT
++	 * answered 0 even when a job failed validation -- userspace could not tell
++	 * a queued job from a dropped one, and every per-job check (task sizes,
++	 * regcmd_count, and any future flag validation) was unobservable. Stop at
++	 * the first failure and report it: a request the kernel cannot honor must
++	 * fail loudly, not silently. Jobs already queued keep running.
++	 */
++	for (i = 0; i < args->job_count; i++) {
++		ret = rocket_ioctl_submit_job(dev, file, &jobs[i]);
++		if (ret)
++			goto exit;
++	}
+ 
+ exit:
+ 	kvfree(jobs);

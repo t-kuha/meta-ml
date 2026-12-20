@@ -1,0 +1,160 @@
+From 4daad4a0e1a8c248142370933898e8876d0ea3df Mon Sep 17 00:00:00 2001
+From: gregordinary <33880035+gregordinary@users.noreply.github.com>
+Date: Tue, 30 Jun 2026 12:00:00 +0000
+Subject: [PATCH] rocket: keep the IOMMU domain attached across jobs (RK3588
+ dispatch-floor A/B)
+
+Keep the IOMMU domain attached between jobs with the same address
+space. Linux 6.18 uses rocket_iommu_domain rather than rocket_vm.
+Hold and release one domain reference for each core attachment.
+This is a prerequisite for patch 088.
+
+Based on: Rocket patch series, 083-rocket-drv-iommu-keepattach.patch
+Upstream-Status: Pending
+Signed-off-by: gregordinary <33880035+gregordinary@users.noreply.github.com>
+---
+ drivers/accel/rocket/rocket_core.c | 14 +++++++++-
+ drivers/accel/rocket/rocket_core.h | 12 ++++++++
+ drivers/accel/rocket/rocket_job.c  | 44 ++++++++++++++++++++++++++----
+ 3 files changed, 64 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/accel/rocket/rocket_core.c b/drivers/accel/rocket/rocket_core.c
+index ebde9ddd96d6..eb76b992a1ae 100644
+--- a/drivers/accel/rocket/rocket_core.c
++++ b/drivers/accel/rocket/rocket_core.c
+@@ -13,6 +13,7 @@
+ #include <linux/reset.h>
+ 
+ #include "rocket_core.h"
++#include "rocket_drv.h"
+ #include "rocket_job.h"
+ 
+ /*
+@@ -142,9 +143,20 @@ void rocket_core_fini(struct rocket_core *core)
+ {
+ 	pm_runtime_dont_use_autosuspend(core->dev);
+ 	pm_runtime_disable(core->dev);
++
++	/*
++	 * Stop the scheduler before tearing down the IOMMU so an in-flight
++	 * job can no longer touch the (about to be detached) domain.
++	 */
++	rocket_job_fini(core);
++
++	if (core->attached_domain) {
++		iommu_detach_group(core->attached_domain->domain, core->iommu_group);
++		rocket_iommu_domain_put(core->attached_domain);
++		core->attached_domain = NULL;
++	}
+ 	iommu_group_put(core->iommu_group);
+ 	core->iommu_group = NULL;
+-	rocket_job_fini(core);
+ }
+ 
+ void rocket_core_reset(struct rocket_core *core)
+diff --git a/drivers/accel/rocket/rocket_core.h b/drivers/accel/rocket/rocket_core.h
+index 1080f3b307b8..a73c5edc98f9 100644
+--- a/drivers/accel/rocket/rocket_core.h
++++ b/drivers/accel/rocket/rocket_core.h
+@@ -27,6 +27,8 @@
+ #define rocket_core_writel(core, reg, value) \
+ 	writel(value, (core)->core_iomem + (REG_CORE_##reg) - REG_CORE_S_STATUS)
+ 
++struct rocket_iommu_domain;
++
+ struct rocket_core {
+ 	struct device *dev;
+ 	struct rocket_device *rdev;
+@@ -50,6 +52,16 @@ struct rocket_core {
+ 	struct clk *npu_clk;
+ 
+ 	struct iommu_group *iommu_group;
++	/*
++	 * The IOMMU domain currently attached to this core's group, kept attached
++	 * across jobs from the same context (see rocket_job_run). Invariant:
++	 * attached_domain holds exactly one reference on the domain iff it is
++	 * non-NULL -- so every place that clears it must iommu_detach_group() and
++	 * rocket_iommu_domain_put() together. Mutated only from the drm_sched
++	 * single-threaded run/reset path (see the serialization note in
++	 * rocket_job_run).
++	 */
++	struct rocket_iommu_domain *attached_domain;
+ 
+ 	struct mutex job_lock;
+ 	struct rocket_job *in_flight_job;
+diff --git a/drivers/accel/rocket/rocket_job.c b/drivers/accel/rocket/rocket_job.c
+index b374d7ee54b6..549f0badbe43 100644
+--- a/drivers/accel/rocket/rocket_job.c
++++ b/drivers/accel/rocket/rocket_job.c
+@@ -10,6 +10,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/overflow.h>
+ #include <linux/iommu.h>
++#include <linux/kref.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+ 
+@@ -321,9 +322,34 @@ static struct dma_fence *rocket_job_run(struct drm_sched_job *sched_job)
+ 	if (ret < 0)
+ 		goto err_put_fences;
+ 
+-	ret = iommu_attach_group(job->domain->domain, core->iommu_group);
+-	if (ret < 0)
+-		goto err_put_pm;
++	/*
++	 * Attach the job's IOMMU domain only when it differs from the one
++	 * already attached. Re-attaching per job toggles the rk_iommu
++	 * stall/reset handshake on an idle NPU MMU, which is slow and
++	 * noisy; keep the domain attached across jobs instead.
++	 *
++	 * core->attached_domain is read-modify-written here without job_lock.
++	 * That is safe because drm_sched serializes the only two writers: this
++	 * .run_job callback runs from the scheduler's single work item, and the
++	 * reset path (rocket_reset, the other writer) only runs after
++	 * drm_sched_stop() has fenced off run_job for this entity. The two never
++	 * execute concurrently, so the swap needs no lock; job_lock is taken
++	 * below only for in_flight_job, which IS also touched from the IRQ path.
++	 */
++	if (core->attached_domain != job->domain) {
++		if (core->attached_domain) {
++			iommu_detach_group(core->attached_domain->domain, core->iommu_group);
++			rocket_iommu_domain_put(core->attached_domain);
++			core->attached_domain = NULL;
++		}
++
++		ret = iommu_attach_group(job->domain->domain, core->iommu_group);
++		if (ret < 0)
++			goto err_put_pm;
++
++		kref_get(&job->domain->kref);
++		core->attached_domain = job->domain;
++	}
+ 
+ 	scoped_guard(mutex, &core->job_lock) {
+ 		core->in_flight_job = job;
+@@ -355,7 +381,6 @@ static void rocket_job_handle_irq(struct rocket_core *core)
+ 				return;
+ 			}
+ 
+-			iommu_detach_group(NULL, iommu_group_get(core->dev));
+ 			dma_fence_signal(core->in_flight_job->done_fence);
+ 			pm_runtime_put_autosuspend(core->dev);
+ 			core->in_flight_job = NULL;
+@@ -379,7 +404,16 @@ rocket_reset(struct rocket_core *core, struct drm_sched_job *bad)
+ 		if (core->in_flight_job)
+ 			pm_runtime_put_noidle(core->dev);
+ 
+-		iommu_detach_group(NULL, core->iommu_group);
++		/*
++		 * The reset wipes the IOMMU page-table base, so drop the
++		 * attached domain to force the next job to re-attach and
++		 * reprogram it.
++		 */
++		if (core->attached_domain) {
++			iommu_detach_group(core->attached_domain->domain, core->iommu_group);
++			rocket_iommu_domain_put(core->attached_domain);
++			core->attached_domain = NULL;
++		}
+ 
+ 		core->in_flight_job = NULL;
+ 	}
