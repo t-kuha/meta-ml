@@ -13,6 +13,7 @@ ExecStart=/usr/bin/llama-server
 
 Environment=LLAMA_CACHE=/var/cache/llama-server
 EnvironmentFile=/etc/default/llama-server
+EnvironmentFile=-/etc/default/llama-server-extra
 
 [Install]
 WantedBy=multi-user.target

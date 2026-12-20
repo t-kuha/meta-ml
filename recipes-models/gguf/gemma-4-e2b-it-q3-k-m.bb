@@ -46,7 +46,7 @@ FILES:${PN}-llama-server = " \
     ${sysconfdir}/*/* \
 "
 CONFFILES:${PN}-llama-server = "${sysconfdir}/default/llama-server"
-RDEPENDS:${PN}-llama-server = "${PN}"
+RDEPENDS:${PN}-llama-server = "${PN} ${PN}-extra"
 
 FILES:${PN} = " \
     ${datadir}/gguf/${PN}/* \
