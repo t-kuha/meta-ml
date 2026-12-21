@@ -4,7 +4,7 @@ meta-ml is a Yocto Project layer that provides recipes for machine learning libr
 
 It is compatible with Yocto Project Wrynose (6.0.x).
 
-To use ExecuTorch, meta-python-ai(https://github.com/zboszor/meta-python-ai.git) is required.
+To use ExecuTorch, [meta-python-ai](https://github.com/zboszor/meta-python-ai.git) is required.
 
 ***
 
@@ -16,11 +16,18 @@ To use ExecuTorch, meta-python-ai(https://github.com/zboszor/meta-python-ai.git)
 - __ARM NN__: v26.07
 - __ExecuTorch__: v1.6.0
 - __llama.cpp__: v1.1.0
-- __onednn__: v3.14.2
+- __ggml__: v1.1.1
+- __oneDNN__: v3.14.2
 
 #### Recipes for required dependencies
 
 - __flatbuffers__: 24.3.25 (Required by ExecuTorch, compat version)
+
+#### Rockchip RK3588 support.
+
+- __ggml-rocket__: 320772147108a50630d6cbcb6cbf6e2d48cf68b2
+- __rocket-userspace__: 12254e48d965abe50b643109f14f9e0f318eeac6
+- __Kernel patches for rocket driver__: Backported from https://github.com/gregordinary/patches
 
 
 ### Available models
@@ -32,7 +39,7 @@ To use ExecuTorch, meta-python-ai(https://github.com/zboszor/meta-python-ai.git)
 
 ***
 
-## Customize for each recipe using .bbappend
+## Customizing for each recipe using .bbappend files
 
 ### llama-cpp
 
