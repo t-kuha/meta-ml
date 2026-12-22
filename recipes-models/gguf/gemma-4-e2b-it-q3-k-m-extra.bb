@@ -27,3 +27,5 @@ FILES:${PN} = " \
 "
 CONFFILES:${PN} = "${sysconfdir}/default/llama-server-extra"
 RDEPENDS:${PN}:rk3588:append = " ggml-rocket"
+RPROVIDES:${PN} = "virtual-llama-server-config-extra"
+RCONFLICTS:${PN} = "virtual-llama-server-config-extra"
