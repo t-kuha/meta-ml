@@ -1,0 +1,30 @@
+From eb0b7a59a6928419797d52b52882730020f8203c Mon Sep 17 00:00:00 2001
+From: Naoto Yamaguchi <riscv7@gmail.com>
+Date: Sun, 6 Dec 2026 07:17:28 +0900
+Subject: [PATCH] Do not strip binaries
+
+Leave binary stripping and debug symbol extraction to
+the OpenEmbedded packaging system.
+
+Upstream-Status: Inappropriate [embedded specific]
+---
+ CMakeLists.txt | 3 ---
+ 1 file changed, 3 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7ae92a457b..dc24a2aec2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -308,9 +308,6 @@ else()
+       "-ffunction-sections -fdata-sections ${CMAKE_CXX_FLAGS_RELEASE}"
+   )
+ endif()
+-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -s")
+-endif()
+ 
+ if(EXECUTORCH_OPTIMIZE_SIZE)
+   # -Os: Optimize for size.
+-- 
+2.43.0
+
