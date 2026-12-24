@@ -22,17 +22,18 @@ inherit cmake pkgconfig
 PACKAGECONFIG ??= " \
     ${@bb.utils.contains('DISTRO_FEATURES', 'vulkan', 'vulkan', '', d)} \
     ${@bb.utils.contains('DISTRO_FEATURES', 'opencl', 'opencl', '', d)} \
-    openmp backend-dl cpu-repack \
+    openmp cpu-repack \
     "
 
 PACKAGECONFIG[vulkan] = "-DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE=${STAGING_BINDIR_NATIVE}/glslc, -DGGML_VULKAN=OFF, vulkan-loader vulkan-headers spirv-headers shaderc-native"
 PACKAGECONFIG[opencl] = "-DGGML_OPENCL=ON, -DGGML_OPENCL=OFF, opencl-headers virtual/libopencl1"
 PACKAGECONFIG[openmp] = "-DGGML_OPENMP=ON, -DGGML_OPENMP=OFF"
-PACKAGECONFIG[backend-dl] = "-DGGML_BACKEND_DL=ON -DGGML_BACKEND_DIR=${libdir}, -DGGML_BACKEND_DL=OFF"
 PACKAGECONFIG[cpu-repack] = "-DGGML_CPU_REPACK=ON, -DGGML_CPU_REPACK=OFF"
 
 EXTRA_OECMAKE:append = " \
     -DBUILD_SHARED_LIBS=ON \
+    -DGGML_BACKEND_DL=ON \
+    -DGGML_BACKEND_DIR=${libdir} \
     -DGGML_NATIVE=OFF \
     -DGGML_CCACHE=OFF \
     -DGGML_BUILD_TESTS=OFF \
