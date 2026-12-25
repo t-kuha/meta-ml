@@ -16,6 +16,6 @@ EXTRA_OECMAKE:append:aarch64 = " \
 
 # For Rockchip RK3588
 EXTRA_OECMAKE:append:rk3588 = " \
-    -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16 \
+    -DGGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod \
 "
 PACKAGE_ARCH:rk3588 = "${MACHINE_ARCH}"
