@@ -53,7 +53,12 @@ EXTRA_OECMAKE = "\
 do_install:append() {
     if ${@bb.utils.contains('PACKAGECONFIG', 'tests', 'true', 'false', d)}; then
         install -d ${D}${bindir}/${P}/tests
-        find ${B}/tests -maxdepth 1 -type f -executable -exec cp $CP_ARGS {} ${D}${bindir}/${P}/tests \;
+        (
+            cd "${B}/tests"
+            find . -name CMakeFiles -prune -o \
+                -type f -executable \
+                -exec cp --parents -t "${D}${bindir}/${P}/tests" -- {} +
+        )
     fi
 
     if ${@bb.utils.contains('PACKAGECONFIG', 'example', 'true', 'false', d)}; then
