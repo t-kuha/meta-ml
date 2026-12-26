@@ -30,6 +30,12 @@ DEPENDS = " \
 
 PACKAGECONFIG ??= "ref neon"
 
+# The `tests` option enables the inference test framework.
+# Standalone inference test applications require additional model parsers
+# or other optional components that are disabled by default.
+# Enabling both `tests` and `unit-tests` adds additional test cases
+# to the UnitTests executable.
+
 PACKAGECONFIG[neon] = "-DARMCOMPUTENEON=1, -DARMCOMPUTENEON=0"
 PACKAGECONFIG[unit-tests] = "-DBUILD_UNIT_TESTS=1, -DBUILD_UNIT_TESTS=0"
 PACKAGECONFIG[tests] = "-DBUILD_TESTS=1, -DBUILD_TESTS=0"
