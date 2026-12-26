@@ -9,29 +9,21 @@ LIC_FILES_CHKSUM = " \
     file://vendor/hash/xxhash/LICENSE;md5=13be6b481ff5616f77dda971191bb29b \
 "
 
-DEPENDS = "openssl"
+DEPENDS = "openssl ggml"
 
 SRC_URI = "\
     git://github.com/ggml-org/llama.cpp.git;protocol=https;branch=master \
     file://llama-server.service \
 "
 
-SRCREV = "171527522610996f5f0acf12334e185156ca8f44"
+SRCREV = "7b923e60af99239b876f33c192b736623ab573cf"
 
 inherit cmake pkgconfig systemd
 
-# Enable optional features
-PACKAGECONFIG ??= " \
-    ${@bb.utils.contains('DISTRO_FEATURES', 'vulkan', 'vulkan', '', d)} \
-    "
-PACKAGECONFIG[vulkan] = " \
-    -DGGML_VULKAN=ON -DVulkan_GLSLC_EXECUTABLE=${STAGING_BINDIR_NATIVE}/glslc, \
-    -DGGML_VULKAN=OFF, \
-    vulkan-loader vulkan-headers shaderc-native spirv-headers \
-    "
-
 EXTRA_OECMAKE = " \
     -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=ON \
+    -DLLAMA_USE_SYSTEM_GGML=ON \
     -DLLAMA_BUILD_TESTS=OFF \
 "
 LLAMA_DEFAULT_MODEL_PN ??= "gemma-4-e2b-it-q3-k-m"
